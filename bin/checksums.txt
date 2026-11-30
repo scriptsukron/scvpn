@@ -1,0 +1,3 @@
+f6780c009d43a9d462f5499047f30dc22ad13a3d419e918e337fbbbd91f3d36d  dnstt-server-linux-amd64.tar.gz
+1095fdedf475fed9c2ecdb9ea5e218a6015ae8926e40dcd530ca5e5140770ece  dnstt-server-linux-arm64.tar.gz
+363f483c3c902296b43544a2b642b5f00740e4d44056737df526322040a5aa5a  slowdns-epro-linux-amd64.tar.gz

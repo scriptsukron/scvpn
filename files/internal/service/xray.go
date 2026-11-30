@@ -131,11 +131,27 @@ func (s *xrayService) getTrojanLink(username, secret, domain string) *model.Conf
 func (s *xrayService) getSSHLink(username, password, domain string) *model.ConfigLink {
 	config := fmt.Sprintf("%s:1-65535@%s:%s", domain, username, password)
 
+	var slowdnsDetail *model.SlowDNSDetail
+	if nsBytes, err1 := os.ReadFile("/etc/slowdns/nameserver"); err1 == nil {
+		if pubBytes, err2 := os.ReadFile("/etc/slowdns/server.pub"); err2 == nil {
+			ns := strings.TrimSpace(string(nsBytes))
+			pub := strings.TrimSpace(string(pubBytes))
+			if ns != "" && pub != "" {
+				slowdnsDetail = &model.SlowDNSDetail{
+					Nameserver: ns,
+					PublicKey:  pub,
+					Port:       "53, 5300 UDP",
+				}
+			}
+		}
+	}
+
 	return &model.ConfigLink{
 		Protocol: "ssh",
 		Username: username,
 		Link:     config,
 		Remark:   "HTTP Custom config",
+		SlowDNS:  slowdnsDetail,
 	}
 }
 

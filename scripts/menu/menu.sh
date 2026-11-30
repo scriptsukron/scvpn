@@ -187,6 +187,7 @@ ui_status "Nginx"     "$resngx"
 ui_status "HAProxy"   "$reshap"
 ui_status "OpenVPN"   "$resovpn"
 ui_status "Squid"     "$ressquid"
+[[ -s /etc/slowdns/server.pub ]] && ui_status "SlowDNS"   "$(svc_badge slowdns)"
 ui_status "API"       "$resapi"
 ui_rule
 ui_label "ACCOUNT PANELS"

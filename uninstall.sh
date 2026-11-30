@@ -32,7 +32,7 @@ fi
 # ---------------------------------------------------------------------------
 echo "[1/9] Stopping and disabling services..."
 SERVICES=(
-    haproxy xray nginx dropbear ssh-ws server api-server squid
+    haproxy xray nginx dropbear ssh-ws server api-server squid slowdns
     quota limit-ip-vless quota-trojan limit-ip-trojan quota-vmess limit-ip-vmess
     autoexpire.timer limit-ip-ssh.timer backup.timer fixlog.timer
     openvpn-server@server-tcp-1194
@@ -49,6 +49,7 @@ rm -f /etc/systemd/system/ssh-ws.service
 rm -f /etc/systemd/system/server.service
 rm -f /etc/systemd/system/api-server.service
 rm -f /etc/systemd/system/dropbear.service
+rm -f /etc/systemd/system/slowdns.service
 rm -f /etc/systemd/system/quota.service
 rm -f /etc/systemd/system/quota-trojan.service
 rm -f /etc/systemd/system/quota-vmess.service
@@ -68,8 +69,11 @@ rm -f /usr/local/bin/xray
 rm -f /usr/local/bin/server
 rm -f /usr/local/bin/api-server
 rm -f /usr/local/bin/ssh-ws
+rm -f /usr/local/bin/dnstt-server
+rm -f /usr/sbin/dns-server
 rm -f /var/log/ssh-ws.log
 rm -rf /usr/local/share/xray
+rm -rf /usr/local/share/scvpn
 rm -f /etc/rsyslog.d/00-autoscript-secure.conf
 systemctl restart rsyslog 2>/dev/null
 
@@ -78,7 +82,7 @@ echo "[4/9] Removing management scripts, libraries, and API handlers..."
 rm -rf /usr/local/sbin/api
 rm -rf /usr/local/sbin/lib
 rm -f /usr/local/sbin/db-migrate
-for cmd in menu menu-ssh menu-vless menu-vmess menu-trojan menu-host menu-backup menu-api menu-dropbear menu-system \
+for cmd in menu menu-ssh menu-vless menu-vmess menu-trojan menu-host menu-backup menu-api menu-dropbear menu-system menu-slowdns \
     add-ssh add-vless add-vmess add-trojan add-bulk \
     trial-ssh trial-vless trial-vmess trial-trojan \
     delete-ssh delete-vless delete-vmess delete-trojan \
@@ -92,7 +96,7 @@ for cmd in menu menu-ssh menu-vless menu-vmess menu-trojan menu-host menu-backup
     loop-quota-vless loop-quota-vmess loop-quota-trojan \
     quota-vless quota-vmess quota-trojan \
     xp-ssh xp-vless xp-vmess xp-trojan \
-    backup restore fixlog versi-xray stream-check change-domain change-dns change-timezone status set-telegram uninstall; do
+    backup restore fixlog versi-xray stream-check change-domain change-dns change-timezone status set-telegram slowdns uninstall; do
     rm -f "/usr/local/sbin/$cmd"
 done
 
@@ -135,6 +139,7 @@ rm -f  /etc/haproxy/haproxy.pem
 # Let's Encrypt / acme.sh material for this server (best effort).
 rm -rf /root/.acme.sh 2>/dev/null
 rm -rf /etc/dropbear
+rm -rf /etc/slowdns
 rm -rf /etc/openvpn
 rm -rf /etc/squid
 rm -rf /var/www/html/scvpn

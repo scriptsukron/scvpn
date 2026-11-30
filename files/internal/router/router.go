@@ -83,6 +83,7 @@ func (r *Router) RegisterSystemRoutes(h *handler.SystemHandler) {
 
 	r.router.GET("/api/v1/system/info", protected(h.Info))
 	r.router.GET("/api/v1/system/services", protected(h.Services))
+	r.router.GET("/api/v1/system/slowdns", protected(h.SlowDNS))
 }
 
 // Server creates a fasthttp.Server.

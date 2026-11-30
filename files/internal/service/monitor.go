@@ -21,6 +21,7 @@ import (
 type MonitorService interface {
 	GetServiceStatus(ctx context.Context) ([]model.ServiceStatus, error)
 	GetSystemInfo(ctx context.Context) (*model.SystemInfo, error)
+	GetSlowDNSInfo(ctx context.Context) (*model.SlowDNSStatus, error)
 	GetMonitorEntries(ctx context.Context, protocol string) ([]model.MonitorEntry, error)
 }
 
@@ -53,6 +54,7 @@ func (s *monitorService) GetServiceStatus(ctx context.Context) ([]model.ServiceS
 		{"ssh-ws", "8888"},
 		{"sshd", "22, 3303"},
 		{"squid", "3128"},
+		{"slowdns", "53, 5300 (UDP)"},
 		{"openvpn-server@server-tcp-1194", "1194"},
 		{"vnstat", ""},
 		{"rsyslog", ""},
@@ -77,6 +79,40 @@ func (s *monitorService) GetServiceStatus(ctx context.Context) ([]model.ServiceS
 	}
 
 	return statuses, nil
+}
+
+// GetSlowDNSInfo returns SlowDNS service and key configuration.
+func (s *monitorService) GetSlowDNSInfo(ctx context.Context) (*model.SlowDNSStatus, error) {
+	status := "inactive"
+	cmd := exec.CommandContext(ctx, "systemctl", "is-active", "slowdns")
+	if output, err := cmd.Output(); err == nil && strings.TrimSpace(string(output)) == "active" {
+		status = "active"
+	}
+
+	core := "dnstt"
+	if b, err := os.ReadFile("/etc/slowdns/core"); err == nil {
+		if c := strings.TrimSpace(strings.ToLower(string(b))); c == "epro" {
+			core = "epro"
+		}
+	}
+
+	ns := ""
+	if b, err := os.ReadFile("/etc/slowdns/nameserver"); err == nil {
+		ns = strings.TrimSpace(string(b))
+	}
+	pub := ""
+	if b, err := os.ReadFile("/etc/slowdns/server.pub"); err == nil {
+		pub = strings.TrimSpace(string(b))
+	}
+
+	return &model.SlowDNSStatus{
+		Status:     status,
+		Core:       core,
+		Nameserver: ns,
+		PublicKey:  pub,
+		Port:       "53 / 5300 UDP",
+		Target:     "127.0.0.1:109 (Dropbear)",
+	}, nil
 }
 
 // GetSystemInfo returns system information.

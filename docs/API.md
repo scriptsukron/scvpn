@@ -83,7 +83,13 @@ curl -X POST https://<domain>/api/add-ssh \
     "expired": "2025-07-15 14:30:00",
     "ports": {
       "ssh": "109", "ws_http": "80, 8888", "ws_tls": "443",
-      "badvpn": "7300", "openvpn_tcp": "1194"
+      "badvpn": "7300", "openvpn_tcp": "1194",
+      "slowdns": "53, 5300"
+    },
+    "slowdns": {
+      "nameserver": "ns.your-domain",
+      "public_key": "<server-public-key>",
+      "port": "53, 5300 UDP"
     },
     "config": "your-domain:1-65535@john_doe:Secret123"
   }
@@ -248,3 +254,10 @@ recoverable. Every mutation is written to the `audit_log` table.
 - Tokens managed via the API menu (`menu-api`) and stored in `/etc/api/key`.
 - The server binds to `127.0.0.1:9000`; TLS and public exposure are handled by
   Nginx/HAProxy. Tokens are never logged.
+
+---
+
+## 7. SlowDNS System Endpoint
+
+### SlowDNS Info — `GET /api/v1/system/slowdns`
+Returns SlowDNS service status, active core (`dnstt` or `epro`), nameserver, public key, port (`53 / 5300 UDP`), and target (`127.0.0.1:109 (Dropbear)`). Also `GET /api/v1/system/services` includes `slowdns`.

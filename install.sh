@@ -278,6 +278,12 @@ menu_install_logic() {
     install -m 0755 "$file" "/usr/local/sbin/api/$name"
   done
 
+  # Cache prebuilt SlowDNS / DNSTT binaries locally if bundled
+  if [[ -d "$srcdir/bin" ]]; then
+    mkdir -p /usr/local/share/scvpn/bin
+    cp -rf "$srcdir/bin/"* /usr/local/share/scvpn/bin/ 2>/dev/null || true
+  fi
+
   # Install the uninstaller as a callable command.
   [[ -f "$srcdir/uninstall.sh" ]] && install -m 0755 "$srcdir/uninstall.sh" /usr/local/sbin/uninstall
 
@@ -331,6 +337,9 @@ firewall-cmd --permanent --zone=public --add-port=80/tcp >/dev/null 2>&1  # HTTP
 firewall-cmd --permanent --zone=public --add-port=443/tcp >/dev/null 2>&1 # HTTPS/TLS
 # BadVPN UDPGW
 firewall-cmd --permanent --zone=public --add-port=7300/udp >/dev/null 2>&1
+# SlowDNS (DNSTT)
+firewall-cmd --permanent --zone=public --add-port=53/udp >/dev/null 2>&1
+firewall-cmd --permanent --zone=public --add-port=5300/udp >/dev/null 2>&1
 # OpenVPN
 firewall-cmd --permanent --zone=public --add-port=1194/tcp >/dev/null 2>&1 # OpenVPN TCP
 

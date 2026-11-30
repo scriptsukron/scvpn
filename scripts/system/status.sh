@@ -18,6 +18,7 @@ ROWS=(
   "ssh-ws|SSH WebSocket|8888"
   "sshd|OpenSSH|22, 3303"
   "squid|Squid Proxy|3128"
+  "slowdns|SlowDNS (DNSTT)|53, 5300"
   "openvpn-server@server-tcp-1194|OpenVPN TCP|1194"
   "api-server|API Server|9000*"
   "vnstat|vnStat (bandwidth)|-"
@@ -70,7 +71,7 @@ show_status() {
     # Hide optional maintenance units that were never installed (reduce noise).
     if ! unit_installed "$unit"; then
       case "$unit" in
-        quota*|limit-ip-*|autoexpire*|backup*|fixlog*) continue ;;
+        quota*|limit-ip-*|autoexpire*|backup*|fixlog*|slowdns*) continue ;;
       esac
     fi
     ((i++))
