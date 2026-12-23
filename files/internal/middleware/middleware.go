@@ -5,10 +5,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/valyala/fasthttp"
+	"github.com/rs/zerolog"
 	"github.com/scriptsukron/scvpn-api/internal/model"
 	"github.com/scriptsukron/scvpn-api/internal/repository"
-	"github.com/rs/zerolog"
+	"github.com/valyala/fasthttp"
 )
 
 // AuthMiddleware validates Bearer tokens.
@@ -81,10 +81,10 @@ func (m *LoggerMiddleware) Handle(next fasthttp.RequestHandler) fasthttp.Request
 
 // RateLimiter limits requests per IP.
 type RateLimiter struct {
-	repo       repository.APIRepository
-	limit      int
-	window     int
-	logger     *zerolog.Logger
+	repo   repository.APIRepository
+	limit  int
+	window int
+	logger *zerolog.Logger
 }
 
 // NewRateLimiter creates a new RateLimiter.

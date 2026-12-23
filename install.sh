@@ -939,9 +939,10 @@ server {
         autoindex on;
     }
 
-    # Future REST API (server not yet shipped).
+    # REST API (api-server on 127.0.0.1:9000). No trailing slash on
+    # proxy_pass so the /api/... URI is passed through unchanged.
     location /api/ {
-        proxy_pass http://127.0.0.1:9000/;
+        proxy_pass http://127.0.0.1:9000;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
@@ -1278,10 +1279,24 @@ api_server_install_logic() {
     dnf install -y golang >/dev/null 2>&1
   fi
 
-  # Build API server
-  API_DIR="$(dirname "$0")/files"
-  if [[ ! -d "$API_DIR" ]]; then
-    print_error "API source directory not found: $API_DIR"
+  # Locate API source; fall back to downloading the repository when install.sh
+  # is run standalone (README one-liner has no local files/ directory).
+  local api_dir="" tmp_src=""
+  for cand in "$(dirname "$0")/files" "$(dirname "$(readlink -f "$0")")/files"; do
+    if [[ -d "$cand/cmd/server" ]]; then api_dir="$(cd "$cand" && pwd)"; break; fi
+  done
+  if [[ -z "$api_dir" ]]; then
+    tmp_src=$(mktemp -d)
+    print_info "API source not found locally; downloading repository source..."
+    if wget -qO "$tmp_src/repo.tar.gz" "$REPO_TARBALL" 2>/dev/null || \
+       curl -fsSL -o "$tmp_src/repo.tar.gz" "$REPO_TARBALL" 2>/dev/null; then
+      tar -xzf "$tmp_src/repo.tar.gz" -C "$tmp_src" >/dev/null 2>&1
+      api_dir="$tmp_src/${REPO_NAME}-${REPO_BRANCH}/files"
+    fi
+  fi
+  if [[ ! -d "$api_dir/cmd/server" ]]; then
+    print_error "API source directory not found or failed to download."
+    [[ -n "$tmp_src" ]] && rm -rf "$tmp_src"
     return 1
   fi
 
@@ -1317,7 +1332,7 @@ api_server_install_logic() {
   local swap_mb=$(free -m | awk '/Swap/ {print $2}' 2>/dev/null || echo 0)
   ((swap_mb > 0)) && print_info "Swap available: ${swap_mb}MB"
 
-  cd "$API_DIR"
+  cd "$api_dir"
   print_info "Downloading Go dependencies..."
   go mod tidy >/dev/null 2>&1
 
@@ -1325,26 +1340,28 @@ api_server_install_logic() {
   export GOMAXPROCS=$gomaxprocs
   export GOGC=$gogc
 
-  CGO_ENABLED=0 go build \
+  if ! CGO_ENABLED=0 go build \
     -p $build_parallel \
     -ldflags="-s -w" \
     -o /usr/local/bin/api-server \
-    ./cmd/server
-
-  if [[ ! -f "/usr/local/bin/api-server" ]]; then
+    ./cmd/server; then
     print_error "API server build failed!"
     print_error "If OOM, add swap: fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile"
+    [[ -n "$tmp_src" ]] && rm -rf "$tmp_src"
     return 1
   fi
   chmod +x /usr/local/bin/api-server
-  print_ok "API server binary installed"
+  # Rocky/RHEL with SELinux enforcing: binary built from /tmp keeps user_tmp_t
+  # and systemd refuses to exec it until relabeled to bin_t.
+  restorecon /usr/local/bin/api-server >/dev/null 2>&1 || true
+  print_success "API server binary installed"
 
   # Create API database directory
   mkdir -p /etc/api
   chmod 700 /etc/api
 
   # Install systemd service
-  cp "$API_DIR/api-server.service" /etc/systemd/system/api-server.service
+  cp "$api_dir/api-server.service" /etc/systemd/system/api-server.service
   chmod 644 /etc/systemd/system/api-server.service
   systemctl daemon-reload
 
@@ -1353,10 +1370,10 @@ api_server_install_logic() {
   sleep 2
 
   if systemctl is-active --quiet api-server; then
-    print_ok "API server is running on 127.0.0.1:9000"
+    print_success "API server is running on 127.0.0.1:9000"
 
-    # Get the default token
-    TOKEN=$(journalctl -u api-server --no-pager -n 50 | grep "default API token created" | tail -1 | awk -F': ' '{print $NF}')
+    # Get the default token from the API database (reliable vs journal text)
+    TOKEN=$(sqlite3 /etc/api/api.db "SELECT token FROM tokens ORDER BY id DESC LIMIT 1;" 2>/dev/null)
     if [[ -n "$TOKEN" ]]; then
       echo ""
       echo -e "${GREEN}=== API SERVER TOKEN ===${NC}"
@@ -1367,6 +1384,7 @@ api_server_install_logic() {
   else
     print_warn "API server failed to start. Check: journalctl -u api-server"
   fi
+  [[ -n "$tmp_src" ]] && rm -rf "$tmp_src"
 }
 
 if [[ -f "/usr/local/bin/api-server" ]]; then
@@ -1627,7 +1645,6 @@ http_access allow localhost manager
 http_access deny manager
 http_access allow localhost
 http_access deny to_localhost
-http_access deny to_linklocal
 http_access allow all
 
 http_port 3128

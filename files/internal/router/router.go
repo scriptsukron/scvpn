@@ -2,9 +2,9 @@ package router
 
 import (
 	"github.com/fasthttp/router"
-	"github.com/valyala/fasthttp"
 	"github.com/scriptsukron/scvpn-api/internal/handler"
 	"github.com/scriptsukron/scvpn-api/internal/middleware"
+	"github.com/valyala/fasthttp"
 )
 
 // Router manages HTTP routes and middleware.

@@ -35,6 +35,21 @@ func (v *Validator) ValidateCreateAccount(protocol string, req *model.CreateAcco
 		})
 	}
 
+	// Expiry: accept either duration (30m/2h/1d) or days (1-3650).
+	if req.Duration != "" {
+		if !v.IsValidDuration(req.Duration) {
+			details = append(details, model.ErrorDetail{
+				Field:   "duration",
+				Message: "must be in format: 30m, 2h, or 1d",
+			})
+		}
+	} else if req.Days < 1 || req.Days > 3650 {
+		details = append(details, model.ErrorDetail{
+			Field:   "days",
+			Message: "must be between 1 and 3650",
+		})
+	}
+
 	// Protocol-specific validation
 	switch protocol {
 	case "ssh":
@@ -44,12 +59,6 @@ func (v *Validator) ValidateCreateAccount(protocol string, req *model.CreateAcco
 				Message: "must not contain spaces, tabs, newlines, or colons",
 			})
 		}
-		if req.Days < 1 || req.Days > 3650 {
-			details = append(details, model.ErrorDetail{
-				Field:   "days",
-				Message: "must be between 1 and 3650",
-			})
-		}
 	case "vless", "vmess":
 		if req.Secret != "" && !v.IsValidUUID(req.Secret) {
 			details = append(details, model.ErrorDetail{
@@ -57,23 +66,11 @@ func (v *Validator) ValidateCreateAccount(protocol string, req *model.CreateAcco
 				Message: "must be a valid UUIDv4",
 			})
 		}
-		if req.Days < 1 || req.Days > 3650 {
-			details = append(details, model.ErrorDetail{
-				Field:   "days",
-				Message: "must be between 1 and 3650",
-			})
-		}
 	case "trojan":
 		if req.Secret != "" && strings.ContainsAny(req.Secret, " \t\n\r:") {
 			details = append(details, model.ErrorDetail{
 				Field:   "secret",
 				Message: "must not contain spaces, tabs, newlines, or colons",
-			})
-		}
-		if req.Days < 1 || req.Days > 3650 {
-			details = append(details, model.ErrorDetail{
-				Field:   "days",
-				Message: "must be between 1 and 3650",
 			})
 		}
 	default:

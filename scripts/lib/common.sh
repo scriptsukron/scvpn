@@ -85,6 +85,7 @@ export CYAN='\033[0;36m'
 export WHITE='\033[1;37m'
 export BICyan='\033[1;96m'
 export BIWhite='\033[1;97m'
+export GRAY='\033[0;90m'
 
 # --- Adaptive width (tidy on small phone terminals: Termux/PuTTY) ---
 # Detects the real terminal width and clamps it to a readable range so boxes

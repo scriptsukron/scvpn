@@ -9,9 +9,9 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/rs/zerolog"
 	"github.com/scriptsukron/scvpn-api/internal/config"
 	"github.com/scriptsukron/scvpn-api/internal/model"
-	"github.com/rs/zerolog"
 )
 
 // XrayService defines the interface for xray operations.
@@ -37,6 +37,9 @@ func NewXrayService(cfg *config.Config, logger *zerolog.Logger) XrayService {
 
 // GetConfigLink generates a configuration link for the given protocol.
 func (s *xrayService) GetConfigLink(ctx context.Context, protocol, username, secret, domain string) (*model.ConfigLink, error) {
+	if domain == "" {
+		domain = s.config.Domain()
+	}
 	switch protocol {
 	case "vless":
 		return s.getVLESSLink(username, secret, domain), nil

@@ -110,14 +110,41 @@ func (r *accountRepository) SecretInUse(ctx context.Context, secret string) (boo
 	return count > 0, nil
 }
 
-// Create inserts a new account.
+// Create inserts a new account, or revives a soft-deleted row with the same
+// protocol+username (the table has UNIQUE(protocol, username)).
 func (r *accountRepository) Create(ctx context.Context, account *model.Account) error {
+	var existingID int64
+	var existingStatus string
+	err := r.db.QueryRowContext(ctx,
+		`SELECT id, status FROM accounts WHERE protocol = ? AND username = ? LIMIT 1`,
+		account.Protocol, account.Username).Scan(&existingID, &existingStatus)
+
+	if err == nil {
+		if existingStatus != "deleted" {
+			return model.ErrAccountExists
+		}
+		_, err = r.db.ExecContext(ctx, `
+			UPDATE accounts
+			SET secret = ?, quota_bytes = ?, used_bytes = 0, limit_ip = ?,
+			    expired_at = ?, status = ?, note = '', updated_at = strftime('%s','now')
+			WHERE id = ?
+		`, account.Secret, account.QuotaBytes, account.LimitIP,
+			account.ExpiredAt.Unix(), account.Status, existingID)
+		if err != nil {
+			return fmt.Errorf("revive account: %w", err)
+		}
+		return nil
+	}
+	if err != sql.ErrNoRows {
+		return fmt.Errorf("check existing account: %w", err)
+	}
+
 	query := `
 		INSERT INTO accounts (protocol, username, secret, quota_bytes, limit_ip, expired_at, status)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 	`
 
-	_, err := r.db.ExecContext(ctx, query,
+	_, err = r.db.ExecContext(ctx, query,
 		account.Protocol, account.Username, account.Secret,
 		account.QuotaBytes, account.LimitIP,
 		account.ExpiredAt.Unix(), account.Status,

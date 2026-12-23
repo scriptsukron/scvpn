@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/scriptsukron/scvpn-api/internal/config"
 	"github.com/scriptsukron/scvpn-api/internal/model"
 	"github.com/scriptsukron/scvpn-api/internal/repository"
-	"github.com/rs/zerolog"
 )
 
 // AccountService defines the interface for account operations.
@@ -98,8 +98,11 @@ func (s *accountService) CreateAccount(ctx context.Context, protocol string, req
 
 // createSSHAccount creates an SSH system user and database record.
 func (s *accountService) createSSHAccount(ctx context.Context, req *model.CreateAccountRequest) (*model.Account, error) {
-	// Calculate expiry
+	// Calculate expiry (exact duration when provided, otherwise days)
 	expiry := time.Now().AddDate(0, 0, req.Days)
+	if req.TtlSeconds > 0 {
+		expiry = time.Now().Add(time.Duration(req.TtlSeconds) * time.Second)
+	}
 	expiryStr := expiry.Format("2006-01-02")
 
 	// Create system user
@@ -168,8 +171,11 @@ func (s *accountService) createXrayAccount(ctx context.Context, protocol string,
 		quotaBytes = int64(req.Quota) * 1073741824
 	}
 
-	// Calculate expiry
+	// Calculate expiry (exact duration when provided, otherwise days)
 	expiry := time.Now().AddDate(0, 0, req.Days)
+	if req.TtlSeconds > 0 {
+		expiry = time.Now().Add(time.Duration(req.TtlSeconds) * time.Second)
+	}
 
 	// Add client to xray config
 	if err := s.addXrayClient(ctx, protocol, req.Username, secret); err != nil {

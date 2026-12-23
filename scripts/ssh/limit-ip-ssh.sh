@@ -32,7 +32,7 @@ done < <(
       for(i=1;i<=NF;i++){ if($i ~ /^\047.*\047$/){ u=$i; gsub(/\047/,"",u) } }
       if(port ~ /^[0-9]+$/ && u!="") print port, u
     }
-    /sshd\[/ && /Accepted / {
+    /sshd(-session)?\[/ && /Accepted / {
       u=""; port="";
       for(i=1;i<=NF;i++){ if($i=="for") u=$(i+1); if($i=="port") port=$(i+1) }
       if(port ~ /^[0-9]+$/ && u!="") print port, u

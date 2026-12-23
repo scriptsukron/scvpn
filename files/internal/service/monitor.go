@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/scriptsukron/scvpn-api/internal/config"
 	"github.com/scriptsukron/scvpn-api/internal/model"
 	"github.com/scriptsukron/scvpn-api/internal/repository"
-	"github.com/rs/zerolog"
 )
 
 // MonitorService defines the interface for monitoring operations.
@@ -229,9 +229,10 @@ func (s *monitorService) parseAccessLog(logPath string, windowSec int) (map[stri
 	cutoff := time.Now().Add(-time.Duration(windowSec) * time.Second)
 	ipsByUser := make(map[string]map[string]bool)
 
-	// Regex to parse log line
-	// Format: 2026/07/12 10:30:00.123456 from 103.x.x.x:0 accepted tcp:host:port [tag] email: user
-	re := regexp.MustCompile(`^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}).*from (\d+\.\d+\.\d+\.\d+):\d+.*email: (\S+)$`)
+	// Regex to parse log line. Xray 25.x prefixes the source network:
+	//   2026/07/12 10:30:00.123456 from tcp:103.x.x.x:0 accepted ... email: user
+	// Older lines omit the prefix: from 103.x.x.x:0 ...
+	re := regexp.MustCompile(`^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}).*from (tcp:|udp:)?(\[[0-9a-fA-F:]+\]|[0-9a-fA-F:.]+):\d+.*email: (\S+)$`)
 
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
@@ -241,7 +242,7 @@ func (s *monitorService) parseAccessLog(logPath string, windowSec int) (map[stri
 		}
 
 		matches := re.FindStringSubmatch(line)
-		if len(matches) < 4 {
+		if len(matches) < 5 {
 			continue
 		}
 
@@ -256,8 +257,8 @@ func (s *monitorService) parseAccessLog(logPath string, windowSec int) (map[stri
 			continue
 		}
 
-		ip := matches[2]
-		username := matches[3]
+		ip := strings.TrimSuffix(strings.TrimPrefix(matches[3], "["), "]")
+		username := matches[4]
 
 		if ipsByUser[username] == nil {
 			ipsByUser[username] = make(map[string]bool)

@@ -93,7 +93,10 @@ acc_ssh_create() {
   nologin=$(ensure_nologin_shell); [[ -z "$nologin" ]] && nologin=/usr/sbin/nologin
   useradd -e "$exp_system" -M -N -s "$nologin" "$user" || { err "useradd failed"; return 1; }
   echo "${user}:${pass}" | chpasswd || { userdel --force "$user" >/dev/null 2>&1; err "chpasswd failed"; return 1; }
-  db_insert_account "ssh" "$user" "$pass" 0 "$limit_ip" "$exp_epoch"
+  if ! db_insert_account "ssh" "$user" "$pass" 0 "$limit_ip" "$exp_epoch"; then
+    userdel --force "$user" >/dev/null 2>&1
+    err "failed to write database"; return 1
+  fi
   db_audit "create" "ssh" "$user" "ip=${limit_ip} days=${days}"
   return 0
 }
@@ -370,11 +373,11 @@ xray_account_proto() {
 # Counts distinct CLIENT IPs seen in the most recent login window so a single
 # client that reconnected several times is not counted multiple times.
 #
-# Xray access-log line format:
-#   2026/06/10 19:02:02.376558 from 160.191.130.65:0 accepted tcp:host:port [tag] email: user
-# The client IP is the token AFTER "from" (field $4 here), NOT $3 (which is the
-# literal word "from"). The earlier code read $3 and printed "from" as the IP.
-# Arg: protocol (vless|vmess|trojan)
+# Xray access-log line format (Xray 25.x prefixes the network on the source):
+#   2026/06/10 19:02:02.376558 from tcp:160.191.130.65:0 accepted tcp:host:port [tag] email: user
+#  2026/06/10 19:02:02.376558 from 160.191.130.65:0 accepted tcp:host:port [tag] email: user
+# The client IP is the token AFTER "from" (with optional tcp:/udp: prefix and
+# :port suffix). Arg: protocol (vless|vmess|trojan)
 xray_cek_monitor() {
   local proto="$1"
   local LOG="/var/log/xray/access.log"
@@ -393,19 +396,27 @@ xray_cek_monitor() {
 
     # Distinct client IPs from RECENT accepted log lines for this user.
     local ips cnt
-    ips=$(awk -v u="email: ${user}" -v cutoff="$cutoff" -v win="$RECENT_SECS" '
-      index($0, u) && /accepted/ {
+    ips=$(awk -v user="$user" -v cutoff="$cutoff" -v win="$RECENT_SECS" '
+      /accepted/ {
         # $1=YYYY/MM/DD  $2=HH:MM:SS(.micros)
         split($1, d, "/");
         t=$2; sub(/\..*/, "", t); split(t, c, ":");
         ep=mktime(d[1]" "d[2]" "d[3]" "c[1]" "c[2]" "c[3]);
-        if (ep <= 0) next;
-        if (cutoff - ep <= win) {
-          # client IP = token after the word "from"
-          for (i=1; i<=NF; i++) if ($i=="from") { ipp=$(i+1); break }
-          sub(/:[0-9]+$/, "", ipp);          # strip :port
-          if (ipp ~ /^[0-9a-fA-F:.]+$/ && ipp != "") seen[ipp]=1
+        if (ep <= 0 || cutoff - ep > win) next;
+
+        match_user=0;
+        for (i=1; i<NF; i++) if ($i=="email:" && $(i+1)==user) { match_user=1; break }
+        if (!match_user) next;
+
+        ipp="";
+        for (i=1; i<=NF; i++) if ($i=="from" && i<NF) { ipp=$(i+1); break }
+        sub(/^(tcp|udp):/, "", ipp);
+        if (ipp ~ /^\[.*\]:[0-9]+$/) {
+          sub(/^\[/, "", ipp); sub(/\]:[0-9]+$/, "", ipp);
+        } else {
+          sub(/:[0-9]+$/, "", ipp);
         }
+        if (ipp ~ /^[0-9A-Fa-f:.]+$/ && ipp != "") seen[ipp]=1
       }
       END { for (k in seen) print k }
     ' "$LOG" 2>/dev/null | sort -u)

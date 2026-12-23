@@ -113,10 +113,27 @@ db_secret_in_use() {
 }
 
 # Insert account. Args: proto user secret quota_bytes limit_ip expired_at
+# If a soft-deleted row with the same username exists, revive/replace it so a
+# deleted username can be created again without hitting the UNIQUE constraint.
 db_insert_account() {
-  db_exec "INSERT INTO accounts(protocol,username,secret,quota_bytes,limit_ip,expired_at,status)
-           VALUES ('$(sql_escape "$1")','$(sql_escape "$2")','$(sql_escape "$3")',
-                   $4, $5, $6, 'active');"
+  local proto="$1" user="$2" secret="$3" quota_bytes="$4" limit_ip="$5" exp_epoch="$6"
+  local existing
+  existing=$(db_query "SELECT status FROM accounts
+                       WHERE protocol='$(sql_escape "$proto")'
+                         AND username='$(sql_escape "$user")' LIMIT 1;")
+  if [[ -n "$existing" ]]; then
+    [[ "$existing" == "deleted" ]] || return 1
+    db_exec "UPDATE accounts
+             SET secret='$(sql_escape "$secret")', quota_bytes=${quota_bytes},
+                 used_bytes=0, limit_ip=${limit_ip}, expired_at=${exp_epoch},
+                 status='active', note='', updated_at=strftime('%s','now')
+             WHERE protocol='$(sql_escape "$proto")'
+               AND username='$(sql_escape "$user")';"
+  else
+    db_exec "INSERT INTO accounts(protocol,username,secret,quota_bytes,limit_ip,expired_at,status)
+             VALUES ('$(sql_escape "$proto")','$(sql_escape "$user")','$(sql_escape "$secret")',
+                     ${quota_bytes}, ${limit_ip}, ${exp_epoch}, 'active');"
+  fi
 }
 
 # Get a single field for an active account.

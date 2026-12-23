@@ -1,9 +1,9 @@
 package handler
 
 import (
-	"github.com/valyala/fasthttp"
-	"github.com/scriptsukron/scvpn-api/internal/service"
 	"github.com/rs/zerolog"
+	"github.com/scriptsukron/scvpn-api/internal/service"
+	"github.com/valyala/fasthttp"
 )
 
 // SystemHandler handles HTTP requests for system operations.

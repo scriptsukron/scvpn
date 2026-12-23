@@ -3,12 +3,12 @@ package main
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/scriptsukron/scvpn-api/internal/config"
 	"github.com/scriptsukron/scvpn-api/internal/handler"
 	"github.com/scriptsukron/scvpn-api/internal/middleware"
@@ -16,7 +16,6 @@ import (
 	"github.com/scriptsukron/scvpn-api/internal/router"
 	"github.com/scriptsukron/scvpn-api/internal/service"
 	"github.com/scriptsukron/scvpn-api/internal/validator"
-	"github.com/rs/zerolog"
 	_ "modernc.org/sqlite"
 )
 
@@ -110,12 +109,11 @@ func main() {
 	if err != nil {
 		logger.Warn().Err(err).Msg("failed to check tokens")
 	} else if len(tokens) == 0 {
-		token, err := apiRepo.CreateToken(context.Background(), "default")
+		_, err := apiRepo.CreateToken(context.Background(), "default")
 		if err != nil {
 			logger.Warn().Err(err).Msg("failed to create default token")
 		} else {
-			logger.Info().Str("token", token).Msg("default API token created")
-			fmt.Printf("\n=== DEFAULT API TOKEN ===\n%s\n========================\n\n", token)
+			logger.Info().Msg("default API token created (read it from /etc/api/api.db or menu-api)")
 		}
 	}
 

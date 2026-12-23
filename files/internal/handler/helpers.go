@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/valyala/fasthttp"
 	"github.com/scriptsukron/scvpn-api/internal/model"
+	"github.com/valyala/fasthttp"
 )
 
 // writeJSON writes a JSON response.
@@ -64,8 +64,8 @@ func handleServiceError(ctx *fasthttp.RequestCtx, err error) {
 	}
 }
 
-// parseDurationToDays converts a duration string to days.
-func parseDurationToDays(duration string) int {
+// parseDurationToSeconds converts a duration string (30m, 2h, 1d) to seconds.
+func parseDurationToSeconds(duration string) int {
 	if len(duration) < 2 {
 		return 0
 	}
@@ -73,7 +73,6 @@ func parseDurationToDays(duration string) int {
 	unit := duration[len(duration)-1]
 	value := duration[:len(duration)-1]
 
-	// Parse numeric value
 	var num int
 	for _, c := range value {
 		if c < '0' || c > '9' {
@@ -81,28 +80,17 @@ func parseDurationToDays(duration string) int {
 		}
 		num = num*10 + int(c-'0')
 	}
-
 	if num <= 0 {
 		return 0
 	}
 
-	// Convert to days based on unit
 	switch unit {
 	case 'm':
-		// Minutes: minimum 1 day
-		if num < 1440 { // less than 24 hours
-			return 1
-		}
-		return num / 1440
+		return num * 60
 	case 'h':
-		// Hours: minimum 1 day
-		if num < 24 {
-			return 1
-		}
-		return num / 24
+		return num * 3600
 	case 'd':
-		// Days
-		return num
+		return num * 86400
 	default:
 		return 0
 	}

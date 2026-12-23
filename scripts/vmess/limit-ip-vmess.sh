@@ -18,8 +18,19 @@ while true; do
     [[ "$limit" -le 0 ]] && continue
 
     # Unique /24 networks in recent accepted connections (NAT tolerant).
-    nets=$(grep -w "email: $user" "$LOG" 2>/dev/null | grep "accepted" | tail -n 100 \
-           | awk '{print $4}' | cut -d':' -f1 | awk -F'.' 'NF>=3{print $1"."$2"."$3}' | sort -u | wc -l)
+    nets=$(awk -v user="$user" '
+      /accepted/ {
+        ok=0;
+        for (i=1; i<NF; i++) if ($i=="email:" && $(i+1)==user) { ok=1; break }
+        if (!ok) next;
+        ip="";
+        for (i=1; i<=NF; i++) if ($i=="from" && i<NF) { ip=$(i+1); break }
+        sub(/^(tcp|udp):/, "", ip);
+        if (ip ~ /^\[.*\]:[0-9]+$/) { sub(/^\[/, "", ip); sub(/\]:[0-9]+$/, "", ip) }
+        else { sub(/:[0-9]+$/, "", ip) }
+        if (ip ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) { split(ip, o, "."); print o[1]"."o[2]"."o[3] }
+      }
+    ' "$LOG" 2>/dev/null | tail -n 100 | sort -u | wc -l)
 
     if [[ "$nets" -gt "$limit" ]]; then
       strikes[$user]=$(( ${strikes[$user]:-0} + 1 ))

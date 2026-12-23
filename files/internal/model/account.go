@@ -55,27 +55,27 @@ type ServiceStatus struct {
 
 // SystemInfo represents system information.
 type SystemInfo struct {
-	Domain    string  `json:"domain"`
-	IP        string  `json:"ip"`
-	CPU       string  `json:"cpu"`
-	Cores     int     `json:"cores"`
-	RAMTotal  string  `json:"ram_total"`
-	RAMUsed   string  `json:"ram_used"`
-	SwapTotal string  `json:"swap_total"`
-	SwapUsed  string  `json:"swap_used"`
-	Uptime    string  `json:"uptime"`
-	OS        string  `json:"os"`
+	Domain    string `json:"domain"`
+	IP        string `json:"ip"`
+	CPU       string `json:"cpu"`
+	Cores     int    `json:"cores"`
+	RAMTotal  string `json:"ram_total"`
+	RAMUsed   string `json:"ram_used"`
+	SwapTotal string `json:"swap_total"`
+	SwapUsed  string `json:"swap_used"`
+	Uptime    string `json:"uptime"`
+	OS        string `json:"os"`
 }
 
 // MonitorEntry represents a single login monitor entry.
 type MonitorEntry struct {
-	Username string   `json:"username"`
-	IPCount  int      `json:"ip_count"`
-	IPLimit  int      `json:"ip_limit"`
-	IPs      []string `json:"ips"`
-	UsedBytes int64   `json:"used_bytes"`
-	QuotaBytes int64  `json:"quota_bytes"`
-	ExpiredAt time.Time `json:"expired_at"`
+	Username   string    `json:"username"`
+	IPCount    int       `json:"ip_count"`
+	IPLimit    int       `json:"ip_limit"`
+	IPs        []string  `json:"ips"`
+	UsedBytes  int64     `json:"used_bytes"`
+	QuotaBytes int64     `json:"quota_bytes"`
+	ExpiredAt  time.Time `json:"expired_at"`
 }
 
 // BandwidthEntry represents bandwidth usage.

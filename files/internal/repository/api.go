@@ -63,6 +63,7 @@ func (r *apiRepository) InitSchema() error {
 	CREATE TABLE IF NOT EXISTS rate_limits (
 		ip TEXT NOT NULL,
 		timestamp INTEGER NOT NULL,
+		count INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (ip, timestamp)
 	);
 
@@ -79,8 +80,12 @@ func (r *apiRepository) InitSchema() error {
 	CREATE INDEX IF NOT EXISTS idx_rate_limits_ip ON rate_limits(ip);
 	CREATE INDEX IF NOT EXISTS idx_api_log_ts ON api_log(ts);
 	`
-	_, err := r.db.Exec(schema)
-	return err
+	if _, err := r.db.Exec(schema); err != nil {
+		return err
+	}
+	// Best-effort migration for databases created by older builds.
+	_, _ = r.db.Exec(`ALTER TABLE rate_limits ADD COLUMN count INTEGER NOT NULL DEFAULT 0`)
+	return nil
 }
 
 // CreateToken generates and stores a new API token.
@@ -162,7 +167,7 @@ func (r *apiRepository) ListTokens(ctx context.Context) ([]TokenInfo, error) {
 // GetRequestCount returns the number of requests from an IP within the window.
 func (r *apiRepository) GetRequestCount(ctx context.Context, ip string, window int) (int, error) {
 	cutoff := time.Now().Add(-time.Duration(window) * time.Second).Unix()
-	query := `SELECT COUNT(*) FROM rate_limits WHERE ip = ? AND timestamp >= ?`
+	query := `SELECT COALESCE(SUM(count), 0) FROM rate_limits WHERE ip = ? AND timestamp >= ?`
 	var count int
 	err := r.db.QueryRowContext(ctx, query, ip, cutoff).Scan(&count)
 	if err != nil {
@@ -173,12 +178,16 @@ func (r *apiRepository) GetRequestCount(ctx context.Context, ip string, window i
 
 // IncrementRequestCount records a request from an IP.
 func (r *apiRepository) IncrementRequestCount(ctx context.Context, ip string) error {
-	query := `INSERT INTO rate_limits (ip, timestamp) VALUES (?, strftime('%s','now'))`
+	query := `
+		INSERT INTO rate_limits (ip, timestamp, count)
+		VALUES (?, strftime('%s','now'), 1)
+		ON CONFLICT(ip, timestamp) DO UPDATE SET count = count + 1
+	`
 	_, err := r.db.ExecContext(ctx, query, ip)
 	if err != nil {
 		return fmt.Errorf("increment request count: %w", err)
 	}
-
+	_, _ = r.db.ExecContext(ctx, `DELETE FROM rate_limits WHERE timestamp < strftime('%s','now','-5 minutes')`)
 	return nil
 }
 

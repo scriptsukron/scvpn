@@ -128,6 +128,9 @@ if [ ! -f "$INSTALL_PATH" ]; then
 fi
 
 chmod +x "$INSTALL_PATH"
+# SELinux (Rocky/RHEL enforcing) labels binaries built from /tmp as user_tmp_t,
+# which systemd blocks; restore the standard bin_t label.
+restorecon "$INSTALL_PATH" >/dev/null 2>&1 || true
 print_ok "Binary built and installed: $INSTALL_PATH"
 
 # Create API database directory
@@ -159,9 +162,9 @@ else
     exit 1
 fi
 
-# Get the default token from logs
+# Get the default token from the API database
 print_info "Retrieving API token..."
-TOKEN=$(journalctl -u api-server --no-pager -n 50 | grep "default API token created" | tail -1 | awk -F': ' '{print $NF}')
+TOKEN=$(sqlite3 "$API_DB_PATH" "SELECT token FROM tokens ORDER BY id DESC LIMIT 1;" 2>/dev/null)
 
 if [ -n "$TOKEN" ]; then
     print_ok "API token generated"

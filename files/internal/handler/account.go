@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"strconv"
 
-	"github.com/valyala/fasthttp"
+	"github.com/rs/zerolog"
 	"github.com/scriptsukron/scvpn-api/internal/model"
 	"github.com/scriptsukron/scvpn-api/internal/service"
 	"github.com/scriptsukron/scvpn-api/internal/validator"
-	"github.com/rs/zerolog"
+	"github.com/valyala/fasthttp"
 )
 
 // AccountHandler handles HTTP requests for account operations.
@@ -61,6 +61,15 @@ func (h *AccountHandler) Create(ctx *fasthttp.RequestCtx) {
 	if details := h.validator.ValidateCreateAccount(protocol, &req); len(details) > 0 {
 		writeValidationError(ctx, "Validation failed", details)
 		return
+	}
+
+	if req.Duration != "" {
+		secs := parseDurationToSeconds(req.Duration)
+		if secs <= 0 {
+			writeError(ctx, fasthttp.StatusBadRequest, model.ErrValidation, "Invalid duration")
+			return
+		}
+		req.TtlSeconds = secs
 	}
 
 	account, err := h.service.CreateAccount(ctx, protocol, &req)
@@ -205,9 +214,9 @@ func (h *AccountHandler) CreateTrial(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	// Parse duration
-	days := parseDurationToDays(req.Duration)
-	if days == 0 {
+	// Parse duration to exact seconds (do not round short trials up to days)
+	secs := parseDurationToSeconds(req.Duration)
+	if secs <= 0 {
 		writeError(ctx, fasthttp.StatusBadRequest, model.ErrValidation, "Invalid duration")
 		return
 	}
@@ -216,13 +225,17 @@ func (h *AccountHandler) CreateTrial(ctx *fasthttp.RequestCtx) {
 	trialUser := "trial_" + generateRandomString(6)
 	trialPass := generateRandomString(10)
 
+	limitIP := 2
+	if req.LimitIP > 0 {
+		limitIP = req.LimitIP
+	}
 	createReq := &model.CreateAccountRequest{
-		Username: trialUser,
-		Password: trialPass,
-		Secret:   "", // Will be auto-generated for xray protocols
-		Quota:    10, // 10GB default quota
-		LimitIP:  2,  // 2 IP default limit
-		Days:     days,
+		Username:   trialUser,
+		Password:   trialPass,
+		Secret:     "", // Will be auto-generated for xray protocols
+		Quota:      10, // 10GB default quota
+		LimitIP:    limitIP,
+		TtlSeconds: secs,
 	}
 
 	account, err := h.service.CreateAccount(ctx, protocol, createReq)

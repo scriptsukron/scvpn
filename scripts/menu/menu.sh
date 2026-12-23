@@ -74,11 +74,25 @@ run_cc() {
 
 # --- Bandwidth Usage (vnstat) ---
 read_vnstat_usage() {
-  local interface=$1
-  local today=$(vnstat -i "$interface" 2>/dev/null | grep "today" | awk '{print $8" "$9}')
-  local yesterday=$(vnstat -i "$interface" 2>/dev/null | grep "yesterday" | awk '{print $8" "$9}')
-  local this_month=$(vnstat -i "$interface" -m 2>/dev/null | grep "$(date +"%b '%y")" | awk '{print $9" "$10}')
-  echo "$today;$yesterday;$this_month"
+  local interface=$1 today yesterday month vals
+  today=$(date +%F)
+  yesterday=$(date -d yesterday +%F 2>/dev/null)
+  month=$(date +%Y-%m)
+  vals=$(vnstat --json -i "$interface" 2>/dev/null | jq -r \
+    --arg td "$today" --arg yd "$yesterday" --arg mo "$month" '
+      def p2: tostring | if length < 2 then "0" + . else . end;
+      def ymd: "\(.year)-\(.month|p2)-\(.day|p2)";
+      def ym: "\(.year)-\(.month|p2)";
+      .interfaces[0].traffic as $t |
+      ([$t.day[]? | select((.date|ymd) == $td) | (.rx + .tx)] | add // 0),
+      ([$t.day[]? | select((.date|ymd) == $yd) | (.rx + .tx)] | add // 0),
+      ([$t.month[]? | select((.date|ym) == $mo) | (.rx + .tx)] | add // 0)
+    ' 2>/dev/null)
+  local t y m
+  t=$(printf '%s\n' "$vals" | sed -n '1p'); t=${t:-0}
+  y=$(printf '%s\n' "$vals" | sed -n '2p'); y=${y:-0}
+  m=$(printf '%s\n' "$vals" | sed -n '3p'); m=${m:-0}
+  echo "${t} B;${y} B;${m} B"
 }
 
 convert_to_mb() {

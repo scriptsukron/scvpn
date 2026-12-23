@@ -56,6 +56,7 @@ files/
 ### System
 - `GET /api/v1/system/info` - System information
 - `GET /api/v1/system/services` - Service list
+- `GET /api/v1/system/slowdns` - SlowDNS status and keys
 
 ## Authentication
 

@@ -123,6 +123,8 @@ fi
 # ---------------------------------------------------------------------------
 echo "[6/9] Removing configs, database, and web/log directories..."
 rm -rf /etc/xray                       # config.json, xray.db, domain, keys, backup.pass
+rm -rf /etc/api                        # api.db (API tokens/rate limits/audit)
+rm -f  /etc/limit-speed.conf /etc/systemd/system/limit-speed.service
 rm -f  /etc/nginx/scvpn.conf
 # Restore a stock nginx.conf (ours 'include's the now-removed scvpn.conf,
 # which would otherwise make nginx fail to start).

@@ -9,6 +9,8 @@ type CreateAccountRequest struct {
 	LimitIP  int    `json:"limit_ip"`
 	Days     int    `json:"days"`
 	Duration string `json:"duration,omitempty"`
+	// TtlSeconds is an internal exact lifetime derived from Duration.
+	TtlSeconds int `json:"-"`
 }
 
 // RenewAccountRequest represents a request to renew an account.
