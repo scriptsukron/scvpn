@@ -372,8 +372,24 @@ print_header
 echo -e "${LIGHT}Step 2: Server Identification${NC}"
 echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 while true; do
-  read -p "Input Domain Name: " domain
-  if [[ -n "$domain" ]]; then break; else print_error "Domain cannot be empty."; fi
+  IFS= read -r -p "Input Domain Name (lowercase only): " domain
+  if [[ -z "$domain" ]]; then
+    print_error "Domain cannot be empty."
+    continue
+  fi
+  if [[ "$domain" == *[A-Z]* ]]; then
+    print_error "Domain must be lowercase: uppercase letters are not allowed ($domain)."
+    continue
+  fi
+  if [[ "$domain" =~ [[:space:]] ]]; then
+    print_error "Domain must not contain whitespace ($domain)."
+    continue
+  fi
+  if [[ ${#domain} -gt 253 || ! "$domain" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$ ]]; then
+    print_error "Invalid domain format: $domain (lowercase letters, digits, hyphen; valid TLD)."
+    continue
+  fi
+  break
 done
 echo -e "$domain" >/etc/xray/domain
 print_success "Domain set to: $domain"
@@ -1044,7 +1060,10 @@ backend nginx_http
 backend ssh_direct
     mode tcp
     # No send-proxy: Dropbear does not speak the PROXY protocol.
-    server dropbear_node 127.0.0.1:109 check
+    # No tcp `check` either: raw SSH has no health endpoint, and HAProxy's
+    # 2-second connect check makes Dropbear fork a child per probe (leaks
+    # pre-auth children and can exhaust the host process limit).
+    server dropbear_node 127.0.0.1:109
 EOF
   systemctl enable haproxy --now >/dev/null 2>&1
   check_service haproxy
