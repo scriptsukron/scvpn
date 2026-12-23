@@ -33,7 +33,7 @@ sqlite3 /etc/api/api.db "SELECT id, name, token FROM tokens ORDER BY id DESC;"
 - `PUT /api/v1/accounts/{protocol}/{username}` — update account.
 - `DELETE /api/v1/accounts/{protocol}/{username}` — soft-delete account.
 - `POST /api/v1/accounts/{protocol}/{username}/renew` — body `{"days":N}`.
-- `POST /api/v1/accounts/{protocol}/{username}/recovery` — re-add a deleted/suspended/expired account.
+- `POST /api/v1/accounts/{protocol}/{username}/recovery` — re-add a deleted/suspended/expired account; optional body `{"days":N}` extends expiry (`days` is required when the account is already expired).
 
 ### Trials
 - `POST /api/v1/trials/{protocol}` — body `{"duration":"30m","limit_ip":2}`.

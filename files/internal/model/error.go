@@ -22,6 +22,7 @@ var (
 	ErrQuotaExceeded   = errors.New("quota exceeded")
 	ErrIPLimitExceeded = errors.New("IP limit exceeded")
 	ErrInvalidProtocol = errors.New("invalid protocol")
+	ErrInvalidInput    = errors.New("invalid input")
 	ErrXrayTestFailed  = errors.New("xray config test failed")
 	ErrUserAddFailed   = errors.New("failed to create system user")
 	ErrUserDelFailed   = errors.New("failed to delete system user")

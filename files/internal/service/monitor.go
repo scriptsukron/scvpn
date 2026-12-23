@@ -3,10 +3,14 @@ package service
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -188,11 +192,18 @@ func (s *monitorService) GetMonitorEntries(ctx context.Context, protocol string)
 		return nil, fmt.Errorf("list accounts: %w", err)
 	}
 
-	// Parse access log
-	logPath := "/var/log/xray/access.log"
-	ipsByUser, err := s.parseAccessLog(logPath, 180) // 3 minute window
-	if err != nil {
-		s.logger.Warn().Err(err).Msg("failed to parse access log")
+	// Parse live connections: SSH uses system sessions/auth log + ssh-ws API,
+	// xray protocols use the Xray access log.
+	var ipsByUser map[string][]string
+	if protocol == "ssh" {
+		ipsByUser = s.getSSHLoginIPs(ctx)
+	} else {
+		logPath := "/var/log/xray/access.log"
+		var logErr error
+		ipsByUser, logErr = s.parseAccessLog(logPath, 180) // 3 minute window
+		if logErr != nil {
+			s.logger.Warn().Err(logErr).Msg("failed to parse access log")
+		}
 	}
 
 	var entries []model.MonitorEntry
@@ -201,6 +212,7 @@ func (s *monitorService) GetMonitorEntries(ctx context.Context, protocol string)
 		if len(ips) == 0 {
 			continue // Skip users with no active connections
 		}
+		sort.Strings(ips)
 
 		entry := model.MonitorEntry{
 			Username:   account.Username,
@@ -275,4 +287,161 @@ func (s *monitorService) parseAccessLog(logPath string, windowSec int) (map[stri
 	}
 
 	return result, nil
+}
+
+// getSSHLoginIPs collects live SSH client IPs per username across:
+//   - direct OpenSSH sessions (ss sockets on 22/3303) mapped via /var/log/secure
+//   - direct Dropbear sessions (ss sockets on 109, ignoring loopback peers)
+//   - ssh-ws WebSocket sessions from the local ssh-ws API (:8081)
+func (s *monitorService) getSSHLoginIPs(ctx context.Context) map[string][]string {
+	pid2ssh := make(map[string]string)
+	addr2ssh := make(map[string]string)
+	pid2drop := make(map[string]string)
+	addr2drop := make(map[string]string)
+	dropIP := make(map[string]string)
+
+	reSSH := regexp.MustCompile(`sshd(?:-session)?\[(\d+)\]: Accepted \S+ for (\S+) from (\S+) port (\d+)`)
+	reDrop := regexp.MustCompile(`dropbear\[(\d+)\]: .*auth succeeded for ['"]?([^'"\s]+)['"]? from (\S+)`)
+	secPaths := []string{"/var/log/secure", "/var/log/auth.log"}
+	for _, p := range secPaths {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if m := reSSH.FindStringSubmatch(line); len(m) == 5 {
+				pid2ssh[m[1]] = m[2]
+				addr2ssh[m[3]+":"+m[4]] = m[2]
+				continue
+			}
+			if m := reDrop.FindStringSubmatch(line); len(m) == 4 {
+				pid2drop[m[1]] = m[2]
+				addr := m[3]
+				if strings.Contains(addr, ":") {
+					addr2drop[addr] = m[2]
+					if host, _, ok := splitHostPortLoose(addr); ok {
+						dropIP[host] = m[2]
+					}
+				} else {
+					dropIP[addr] = m[2]
+				}
+			}
+		}
+		break // only first available auth log
+	}
+
+	found := make(map[string]map[string]bool)
+	add := func(user, ip string) {
+		if user == "" || ip == "" {
+			return
+		}
+		if found[user] == nil {
+			found[user] = make(map[string]bool)
+		}
+		found[user][ip] = true
+	}
+
+	if out, err := exec.CommandContext(ctx, "ss", "-tnpH").Output(); err == nil {
+		addrRe := regexp.MustCompile(`^(\[[0-9a-fA-F:.]+\]|[0-9a-fA-F:.]+):\d+$`)
+		pidRe := regexp.MustCompile(`pid=(\d+)`)
+		for _, line := range strings.Split(string(out), "\n") {
+			fields := strings.Fields(line)
+			local, peer := "", ""
+			for _, f := range fields {
+				if addrRe.MatchString(f) {
+					if local == "" {
+						local = f
+					} else if peer == "" {
+						peer = f
+					}
+				}
+			}
+			if local == "" || peer == "" {
+				continue
+			}
+			_, lport, ok := splitHostPortLoose(local)
+			if !ok {
+				continue
+			}
+			pip, pport, ok := splitHostPortLoose(peer)
+			if !ok {
+				continue
+			}
+			pids := pidRe.FindAllStringSubmatch(line, -1)
+			resolve := func(pidMap, addrMap map[string]string) string {
+				for _, pm := range pids {
+					if u, ok := pidMap[pm[1]]; ok {
+						return u
+					}
+				}
+				if u, ok := addrMap[pip+":"+pport]; ok {
+					return u
+				}
+				return ""
+			}
+			switch lport {
+			case "22", "3303":
+				add(resolve(pid2ssh, addr2ssh), pip)
+			case "109":
+				if pip == "127.0.0.1" || pip == "::1" || pip == "::ffff:127.0.0.1" {
+					continue
+				}
+				user := resolve(pid2drop, addr2drop)
+				if user == "" {
+					user = dropIP[pip]
+				}
+				add(user, pip)
+			}
+		}
+	}
+
+	// ssh-ws live sessions
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:8081/api/sessions/active", nil)
+	if err == nil {
+		if resp, respErr := client.Do(req); respErr == nil {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+			resp.Body.Close()
+			var wsResp struct {
+				Data struct {
+					Sessions []struct {
+						Username     string `json:"username"`
+						RealClientIP string `json:"real_client_ip"`
+					} `json:"sessions"`
+				} `json:"data"`
+			}
+			if json.Unmarshal(body, &wsResp) == nil {
+				for _, sess := range wsResp.Data.Sessions {
+					if sess.Username == "" || sess.Username == "detecting..." || sess.RealClientIP == "" {
+						continue
+					}
+					add(sess.Username, sess.RealClientIP)
+				}
+			}
+		}
+	}
+
+	result := make(map[string][]string, len(found))
+	for user, ipSet := range found {
+		for ip := range ipSet {
+			result[user] = append(result[user], ip)
+		}
+	}
+	return result
+}
+
+func splitHostPortLoose(addr string) (string, string, bool) {
+	i := strings.LastIndex(addr, ":")
+	if i <= 0 || i == len(addr)-1 {
+		return "", "", false
+	}
+	host := strings.Trim(addr[:i], "[]")
+	port := addr[i+1:]
+	if _, err := strconv.Atoi(port); err != nil {
+		return "", "", false
+	}
+	if host == "" {
+		return "", "", false
+	}
+	return host, port, true
 }

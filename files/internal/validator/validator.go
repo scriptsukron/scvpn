@@ -9,17 +9,19 @@ import (
 
 // Validator provides input validation methods.
 type Validator struct {
-	usernameRegex *regexp.Regexp
-	uuidRegex     *regexp.Regexp
-	durationRegex *regexp.Regexp
+	usernameRegex    *regexp.Regexp
+	sshUsernameRegex *regexp.Regexp
+	uuidRegex        *regexp.Regexp
+	durationRegex    *regexp.Regexp
 }
 
 // New creates a new Validator.
 func New() *Validator {
 	return &Validator{
-		usernameRegex: regexp.MustCompile(`^[a-zA-Z0-9_]{3,32}$`),
-		uuidRegex:     regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`),
-		durationRegex: regexp.MustCompile(`^[0-9]+[mhd]$`),
+		usernameRegex:    regexp.MustCompile(`^[a-zA-Z0-9_]{3,32}$`),
+		sshUsernameRegex: regexp.MustCompile(`^[a-z_][a-z0-9_]{2,31}$`),
+		uuidRegex:        regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`),
+		durationRegex:    regexp.MustCompile(`^[0-9]+[mhd]$`),
 	}
 }
 
@@ -53,6 +55,13 @@ func (v *Validator) ValidateCreateAccount(protocol string, req *model.CreateAcco
 	// Protocol-specific validation
 	switch protocol {
 	case "ssh":
+		// Linux useradd NAME_REGEX: lowercase start, then [a-z0-9_-].
+		if v.IsValidUsername(req.Username) && !v.sshUsernameRegex.MatchString(req.Username) {
+			details = append(details, model.ErrorDetail{
+				Field:   "username",
+				Message: "SSH username must start with lowercase letter or underscore, then lowercase letters, numbers, or underscores",
+			})
+		}
 		if !v.IsValidPassword(req.Password) {
 			details = append(details, model.ErrorDetail{
 				Field:   "password",

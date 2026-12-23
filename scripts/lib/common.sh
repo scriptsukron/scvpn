@@ -182,6 +182,8 @@ get_ip() {
 
 # --- Validation (strict allowlists) ---
 valid_username() { [[ "$1" =~ ^[a-zA-Z0-9_]{3,32}$ ]]; }
+# Linux useradd NAME_REGEX on Rocky/RHEL: lowercase start, then [a-z0-9_-].
+valid_ssh_username() { [[ "$1" =~ ^[a-z_][a-z0-9_]{2,31}$ ]]; }
 valid_prefix()   { [[ "$1" =~ ^[a-zA-Z0-9_]{1,16}$ ]]; }
 valid_number()   { [[ "$1" =~ ^[0-9]+$ ]]; }
 valid_days()     { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= 1 && $1 <= 3650 )); }

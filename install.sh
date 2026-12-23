@@ -765,7 +765,9 @@ if command -v getenforce >/dev/null 2>&1 && [[ "$(getenforce 2>/dev/null)" != "D
   setsebool -P httpd_can_network_connect 1 2>/dev/null
   setsebool -P httpd_can_network_connect_db 1 2>/dev/null
   setsebool -P httpd_can_network_relay 1 2>/dev/null
-  print_success "SELinux booleans applied (httpd network connect enabled)."
+  # HAProxy TLS-offload route connects to dropbear:109 (SSH-SSL/SNI) and nginx:81.
+  setsebool -P haproxy_connect_any 1 2>/dev/null
+  print_success "SELinux booleans applied (httpd + haproxy network connect enabled)."
 else
   print_info "SELinux disabled or not present; skipping booleans."
 fi

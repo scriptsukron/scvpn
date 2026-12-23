@@ -21,6 +21,7 @@ type RenewAccountRequest struct {
 // RecoveryAccountRequest represents a request to recover an account.
 type RecoveryAccountRequest struct {
 	Username string `json:"username"`
+	Days     int    `json:"days,omitempty"`
 }
 
 // DeleteAccountRequest represents a request to delete an account.

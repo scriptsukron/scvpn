@@ -17,7 +17,7 @@ ui_header "CREATE SSH TRIAL ACCOUNT"
 while true; do read -rp "Expired (60m/2h/1d): " duration; valid_duration "$duration" && break; err "Format: 60m, 2h, 1d."; done
 while true; do read -rp "Limit IP           : " limit_ip; valid_number "$limit_ip" && break; err "Number only."; done
 
-user="trial$(gen_pass 6)"
+user="trial$(gen_pass 6 | tr 'A-Z' 'a-z')"
 pass=$(gen_pass 10)
 secs=$(duration_to_seconds "$duration")
 exp_epoch=$(( $(date +%s) + secs ))
@@ -26,8 +26,14 @@ exp_system=$(date -d "@${exp_epoch}" +%Y-%m-%d)
 if db_account_exists "ssh" "$user" || id "$user" &>/dev/null; then err "Username collision, retry."; exit 1; fi
 nologin=$(ensure_nologin_shell); [[ -z "$nologin" ]] && nologin=/usr/sbin/nologin
 useradd -e "$exp_system" -M -N -s "$nologin" "$user" || { err "useradd failed"; exit 1; }
-echo "${user}:${pass}" | chpasswd || { userdel --force "$user" >/dev/null 2>&1; err "chpasswd failed"; exit 1; }
-db_insert_account "ssh" "$user" "$pass" 0 "$limit_ip" "$exp_epoch"
+if ! echo "${user}:${pass}" | chpasswd; then
+  userdel --force "$user" >/dev/null 2>&1
+  err "chpasswd failed"; exit 1
+fi
+if ! db_insert_account "ssh" "$user" "$pass" 0 "$limit_ip" "$exp_epoch"; then
+  userdel --force "$user" >/dev/null 2>&1
+  err "failed to write database"; exit 1
+fi
 db_audit "create" "ssh" "$user" "trial ${duration}"
 
 exp_disp=$(date -d "@${exp_epoch}" +"%Y-%m-%d %H:%M:%S")

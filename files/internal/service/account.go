@@ -22,7 +22,7 @@ type AccountService interface {
 	CreateAccount(ctx context.Context, protocol string, req *model.CreateAccountRequest) (*model.Account, error)
 	DeleteAccount(ctx context.Context, protocol, username string) error
 	RenewAccount(ctx context.Context, protocol, username string, days int) (*model.Account, error)
-	RecoverAccount(ctx context.Context, protocol, username string) error
+	RecoverAccount(ctx context.Context, protocol, username string, days int) error
 	UpdateAccount(ctx context.Context, protocol, username string, req *model.CreateAccountRequest) (*model.Account, error)
 	ListAccounts(ctx context.Context, protocol string, page, perPage int) ([]*model.Account, int, error)
 }
@@ -227,6 +227,7 @@ func (s *accountService) DeleteAccount(ctx context.Context, protocol, username s
 
 	// Delete system user if SSH
 	if protocol == "ssh" {
+		_ = exec.CommandContext(ctx, "pkill", "-KILL", "-u", username).Run()
 		cmd := exec.CommandContext(ctx, "userdel", "--force", username)
 		if output, err := cmd.CombinedOutput(); err != nil {
 			s.logger.Warn().Err(err).Str("output", string(output)).Msg("failed to delete system user")
@@ -257,14 +258,21 @@ func (s *accountService) RenewAccount(ctx context.Context, protocol, username st
 	if base.Before(now) {
 		base = now
 	}
+	wasInactive := account.Status != "active"
 	account.ExpiredAt = base.AddDate(0, 0, days)
+	account.Status = "active"
 
-	// Update system user expiry if SSH
+	// Reactivate xray client if it was suspended/expired (removed from config).
+	if protocol != "ssh" && wasInactive {
+		if err := s.addXrayClient(ctx, protocol, username, account.Secret); err != nil {
+			return nil, fmt.Errorf("re-add xray client: %w", err)
+		}
+	}
+
+	// Update system user expiry if SSH (recreate the user if expired/deleted).
 	if protocol == "ssh" {
-		expiryStr := account.ExpiredAt.Format("2006-01-02")
-		cmd := exec.CommandContext(ctx, "chage", "-E", expiryStr, username)
-		if output, err := cmd.CombinedOutput(); err != nil {
-			s.logger.Warn().Err(err).Str("output", string(output)).Msg("failed to update system user expiry")
+		if err := s.ensureSSHUser(ctx, username, account.Secret, account.ExpiredAt); err != nil {
+			return nil, fmt.Errorf("update ssh system user: %w", err)
 		}
 	}
 
@@ -282,8 +290,10 @@ func (s *accountService) RenewAccount(ctx context.Context, protocol, username st
 	return account, nil
 }
 
-// RecoverAccount recovers a deleted or suspended account.
-func (s *accountService) RecoverAccount(ctx context.Context, protocol, username string) error {
+// RecoverAccount recovers a deleted, suspended, or expired account.
+// days > 0 extends expiry from max(now, current expiry); required when the
+// account is already expired (otherwise it would re-expire immediately).
+func (s *accountService) RecoverAccount(ctx context.Context, protocol, username string, days int) error {
 	// For recovery, we need to query without the status filter
 	// Use a direct query that includes deleted accounts
 	account, err := s.repo.GetByUsernameIncludingDeleted(ctx, protocol, username)
@@ -294,28 +304,73 @@ func (s *accountService) RecoverAccount(ctx context.Context, protocol, username 
 		return model.ErrAccountNotFound
 	}
 
-	// Only recover deleted or suspended accounts
-	if account.Status != "deleted" && account.Status != "suspended" {
+	// Only recover deleted, suspended, or expired accounts
+	if account.Status != "deleted" && account.Status != "suspended" && account.Status != "expired" {
 		return fmt.Errorf("account is %s, cannot recover", account.Status)
 	}
 
-	// Re-add to xray config if not SSH
+	now := time.Now()
+	if days > 0 {
+		base := now
+		if account.ExpiredAt.After(base) {
+			base = account.ExpiredAt
+		}
+		account.ExpiredAt = base.AddDate(0, 0, days)
+	} else if !account.ExpiredAt.After(now) {
+		return fmt.Errorf("%w: days is required to recover an expired account", model.ErrInvalidInput)
+	}
+
+	// Re-add to xray config / recreate SSH system user
 	if protocol != "ssh" {
 		if err := s.addXrayClient(ctx, protocol, username, account.Secret); err != nil {
 			return fmt.Errorf("re-add xray client: %w", err)
 		}
+	} else {
+		if err := s.ensureSSHUser(ctx, username, account.Secret, account.ExpiredAt); err != nil {
+			return fmt.Errorf("restore ssh system user: %w", err)
+		}
 	}
 
-	// Set status to active
-	if err := s.repo.SetStatus(ctx, protocol, username, "active"); err != nil {
-		return fmt.Errorf("set status: %w", err)
+	account.Status = "active"
+	if err := s.repo.Update(ctx, account); err != nil {
+		return fmt.Errorf("update account: %w", err)
 	}
 
 	s.logger.Info().
 		Str("protocol", protocol).
 		Str("username", username).
+		Int("days", days).
 		Msg("account recovered")
 
+	return nil
+}
+
+// ensureSSHUser creates the system user if missing (or updates its expiry),
+// keeping the password in sync with the DB secret.
+func (s *accountService) ensureSSHUser(ctx context.Context, username, password string, expiry time.Time) error {
+	expiryStr := expiry.Format("2006-01-02")
+	if _, err := exec.CommandContext(ctx, "id", "-u", username).Output(); err != nil {
+		cmd := exec.CommandContext(ctx, "useradd",
+			"-e", expiryStr,
+			"-M", "-N",
+			"-s", "/usr/sbin/nologin",
+			username,
+		)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("%w: %s: %v", model.ErrUserAddFailed, strings.TrimSpace(string(output)), err)
+		}
+		cmd = exec.CommandContext(ctx, "chpasswd")
+		cmd.Stdin = strings.NewReader(fmt.Sprintf("%s:%s", username, password))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			_ = exec.CommandContext(ctx, "userdel", "--force", username).Run()
+			return fmt.Errorf("chpasswd failed: %s: %w", strings.TrimSpace(string(output)), err)
+		}
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, "chage", "-E", expiryStr, username)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("chage failed: %s: %w", strings.TrimSpace(string(output)), err)
+	}
 	return nil
 }
 

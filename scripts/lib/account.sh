@@ -67,12 +67,20 @@ acc_xray_suspend() {
 # Renew. Args: proto user add_days  -> extends from max(now, current expiry)
 acc_xray_renew() {
   local proto="$1" user="$2" days="$3"
-  local cur now base new
+  local cur now base new secret
   cur=$(db_get_field "$proto" "$user" "expired_at")
   [[ -z "$cur" ]] && { err "account not found"; return 4; }
+  secret=$(db_get_field "$proto" "$user" "secret")
   now=$(date +%s)
   base=$cur; (( cur < now )) && base=$now
   new=$(( base + days * 86400 ))
+  # Expired/suspended accounts were removed from the config; put them back.
+  if ! cfg_client_exists "$user"; then
+    if ! cfg_add_client "$proto" "$user" "$secret"; then
+      err "failed to update xray config"; return 1
+    fi
+    systemctl restart xray.service >/dev/null 2>&1
+  fi
   db_set_expired "$proto" "$user" "$new"
   db_audit "renew" "$proto" "$user" "+${days}d"
   echo "$new"
@@ -104,6 +112,7 @@ acc_ssh_create() {
 acc_ssh_delete() {
   local user="$1"
   db_account_exists "ssh" "$user" || { err "account not found"; return 4; }
+  pkill -KILL -u "$user" 2>/dev/null
   id "$user" &>/dev/null && userdel --force "$user" >/dev/null 2>&1
   db_set_status "ssh" "$user" "deleted"
   db_audit "delete" "ssh" "$user" ""
@@ -113,14 +122,27 @@ acc_ssh_delete() {
 
 acc_ssh_renew() {
   local user="$1" days="$2"
-  local cur now base new
+  local cur now base new secret exp_system nologin
   cur=$(db_get_field "ssh" "$user" "expired_at")
   [[ -z "$cur" ]] && { err "account not found"; return 4; }
+  secret=$(db_get_field "ssh" "$user" "secret")
   now=$(date +%s)
   base=$cur; (( cur < now )) && base=$now
   new=$(( base + days * 86400 ))
+  exp_system=$(date -d "@${new}" +%Y-%m-%d)
+  if id "$user" &>/dev/null; then
+    chage -E "$exp_system" "$user" 2>/dev/null
+  else
+    nologin=$(ensure_nologin_shell); [[ -z "$nologin" ]] && nologin=/usr/sbin/nologin
+    if ! useradd -e "$exp_system" -M -N -s "$nologin" "$user" >/dev/null 2>&1; then
+      err "useradd failed"; return 1
+    fi
+    if ! echo "${user}:${secret}" | chpasswd >/dev/null 2>&1; then
+      userdel --force "$user" >/dev/null 2>&1
+      err "chpasswd failed"; return 1
+    fi
+  fi
   db_set_expired "ssh" "$user" "$new"
-  id "$user" &>/dev/null && chage -E "$(date -d "@${new}" +%Y-%m-%d)" "$user" 2>/dev/null
   db_audit "renew" "ssh" "$user" "+${days}d"
   echo "$new"
   return 0
@@ -457,4 +479,133 @@ xray_cek_monitor() {
   ui_rule
   [[ $any -eq 0 ]] && echo -e " ${YELLOW}No ${proto^^} users with active connections.${NC}"
   ui_foot
+}
+
+# ---- SSH LIVE SESSION COLLECTOR (shared by cek-ssh / limit-ip-ssh) ----
+# Combines every SSH entry path:
+#   - direct OpenSSH (sshd-session on 22/3303), user mapped from /var/log/secure
+#   - direct Dropbear (109), ignoring 127.0.0.1 peers (those come from ssh-ws)
+#   - ssh-ws WebSocket sessions via local API (:8081/api/sessions/active)
+# Emits one line per live session: user|client_ip|source
+ssh_live_sessions() {
+  local sec="" f
+  for f in /var/log/secure /var/log/auth.log; do
+    [[ -e "$f" ]] && { sec="$f"; break; }
+  done
+
+  local -A P2U_SSH=() A2U_SSH=() P2U_DROP=() A2U_DROP=()
+  if [[ -n "$sec" && -r "$sec" ]]; then
+    local kind key user
+    while IFS=$'\t' read -r kind key user; do
+      [[ -z "$kind" || -z "$key" || -z "$user" ]] && continue
+      case "$kind" in
+        ssh)   P2U_SSH[$key]="$user" ;;
+        ssha)  A2U_SSH[$key]="$user" ;;
+        drop)  P2U_DROP[$key]="$user" ;;
+        dropa) A2U_DROP[$key]="$user" ;;
+      esac
+    done < <(awk '
+      /sshd(-session)?\[[0-9]+\]: Accepted / {
+        pid="";
+        if (match($0, /sshd(-session)?\[[0-9]+\]/)) {
+          s=substr($0, RSTART, RLENGTH);
+          sub(/^[^[]*\[/, "", s); sub(/\].*$/, "", s); pid=s;
+        }
+        u=""; ip=""; pt="";
+        for (i=1; i<=NF; i++) {
+          if ($i=="for"  && i<NF) u=$(i+1);
+          if ($i=="from" && i<NF) ip=$(i+1);
+          if ($i=="port" && i<NF) pt=$(i+1);
+        }
+        if (pid!="" && u!="") print "ssh\t" pid "\t" u;
+        if (u!="" && ip!="" && pt!="") print "ssha\t" ip ":" pt "\t" u;
+      }
+      /dropbear\[[0-9]+\]: .*auth succeeded for / {
+        pid="";
+        if (match($0, /dropbear\[[0-9]+\]/)) {
+          s=substr($0, RSTART, RLENGTH);
+          sub(/^[^[]*\[/, "", s); sub(/\].*$/, "", s); pid=s;
+        }
+        idx=index($0, "auth succeeded for ");
+        if (idx == 0) next;
+        rest=substr($0, idx + 20);
+        n=split(rest, a, " ");
+        u=a[1];
+        sq=sprintf("%c", 39); dq=sprintf("%c", 34);
+        if (substr(u,1,1)==sq || substr(u,1,1)==dq) u=substr(u,2);
+        if (substr(u,length(u),1)==sq || substr(u,length(u),1)==dq) u=substr(u,1,length(u)-1);
+        addr="";
+        for (i=1; i<=n; i++) if (a[i]=="from" && i<n) addr=a[i+1];
+        if (pid!="" && u!="") print "drop\t" pid "\t" u;
+        if (u!="" && addr!="") print "dropa\t" addr "\t" u;
+      }
+    ' "$sec" 2>/dev/null)
+  fi
+
+  local socks="" lp pip pp pids p user pkey
+  socks=$(ss -tnpH 2>/dev/null | awk '
+    {
+      local=""; peer=""; users="";
+      for (i=1; i<=NF; i++) {
+        if ($i ~ /^\[?[0-9a-fA-F:.]+\]?:[0-9]+$/ && $i !~ /^users:/) {
+          if (local=="") local=$i; else if (peer=="") peer=$i;
+        }
+        if (index($i, "users:")==1) users=$i;
+      }
+      if (local=="" || peer=="") next;
+      lp=local; sub(/^.*:/, "", lp);
+      pp=peer;  sub(/^.*:/, "", pp);
+      pip=peer; sub(/:[0-9]+$/, "", pip); gsub(/^\[|\]$/, "", pip);
+      pids=""; tmp=users;
+      while (match(tmp, /pid=[0-9]+/)) {
+        s=substr(tmp, RSTART+4, RLENGTH-4);
+        pids = pids (pids=="" ? "" : ",") s;
+        tmp = substr(tmp, RSTART+RLENGTH);
+      }
+      print lp "|" pip "|" pp "|" pids
+    }
+  ')
+
+  if [[ -n "$socks" ]]; then
+    local -a spids=()
+    while IFS='|' read -r lp pip pp pids; do
+      [[ -z "$lp" ]] && continue
+      case "$lp" in
+        22|3303)
+          user=""
+          IFS=',' read -ra spids <<< "$pids"
+          for p in "${spids[@]}"; do
+            [[ -n "${P2U_SSH[$p]:-}" ]] && { user="${P2U_SSH[$p]}"; break; }
+          done
+          if [[ -z "$user" ]]; then
+            pkey="${pip}:${pp}"
+            user="${A2U_SSH[$pkey]:-}"
+          fi
+          [[ -n "$user" ]] && printf '%s|%s|openssh\n' "$user" "$pip"
+          ;;
+        109)
+          case "$pip" in 127.0.0.1|::1|::ffff:127.0.0.1) continue ;; esac
+          user=""
+          IFS=',' read -ra spids <<< "$pids"
+          for p in "${spids[@]}"; do
+            [[ -n "${P2U_DROP[$p]:-}" ]] && { user="${P2U_DROP[$p]}"; break; }
+          done
+          if [[ -z "$user" ]]; then
+            pkey="${pip}:${pp}"
+            user="${A2U_DROP[$pkey]:-}"
+          fi
+          [[ -n "$user" ]] && printf '%s|%s|dropbear\n' "$user" "$pip"
+          ;;
+      esac
+    done <<< "$socks"
+  fi
+
+  if command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+    local wu wip
+    while IFS=$'\t' read -r wu wip; do
+      [[ -z "$wu" || -z "$wip" || "$wu" == "detecting..." ]] && continue
+      printf '%s|%s|ws\n' "$wu" "$wip"
+    done < <(curl -s -m 2 "http://127.0.0.1:8081/api/sessions/active" 2>/dev/null \
+             | jq -r '.data.sessions[]? | [(.username // ""), (.real_client_ip // "")] | @tsv' 2>/dev/null)
+  fi
 }

@@ -17,7 +17,7 @@ ui_header "CREATE SSH ACCOUNT"
 
 while true; do
   read -rp "Username       : " user
-  if ! valid_username "$user"; then err "Username 3-32 chars: letters, numbers, underscore."; continue; fi
+  if ! valid_ssh_username "$user"; then err "Username 3-32 chars: lowercase letters, numbers, underscore (must start with a-z)."; continue; fi
   if db_account_exists "ssh" "$user" || id "$user" &>/dev/null; then err "Username '$user' already exists."; continue; fi
   break
 done

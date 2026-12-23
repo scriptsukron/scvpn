@@ -56,6 +56,8 @@ func handleServiceError(ctx *fasthttp.RequestCtx, err error) {
 		writeError(ctx, fasthttp.StatusConflict, model.ErrConflict, "Secret already in use")
 	case errors.Is(err, model.ErrInvalidProtocol):
 		writeError(ctx, fasthttp.StatusBadRequest, model.ErrValidation, "Invalid protocol")
+	case errors.Is(err, model.ErrInvalidInput):
+		writeError(ctx, fasthttp.StatusBadRequest, model.ErrValidation, "Invalid input")
 	case errors.Is(err, model.ErrXrayTestFailed):
 		writeError(ctx, fasthttp.StatusInternalServerError, model.ErrInternal, "Xray config validation failed")
 	default:

@@ -186,7 +186,19 @@ func (h *AccountHandler) Recover(ctx *fasthttp.RequestCtx) {
 	protocol := getUserValue(ctx, "protocol")
 	username := getUserValue(ctx, "username")
 
-	if err := h.service.RecoverAccount(ctx, protocol, username); err != nil {
+	var req model.RecoveryAccountRequest
+	if len(ctx.PostBody()) > 0 {
+		if err := json.Unmarshal(ctx.PostBody(), &req); err != nil {
+			writeError(ctx, fasthttp.StatusBadRequest, model.ErrValidation, "Invalid request body")
+			return
+		}
+	}
+	if req.Days < 0 || req.Days > 3650 {
+		writeError(ctx, fasthttp.StatusBadRequest, model.ErrValidation, "days must be between 0 and 3650")
+		return
+	}
+
+	if err := h.service.RecoverAccount(ctx, protocol, username, req.Days); err != nil {
 		handleServiceError(ctx, err)
 		return
 	}

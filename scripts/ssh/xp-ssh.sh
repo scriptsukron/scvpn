@@ -13,6 +13,7 @@ count=0
 
 while IFS='|' read -r user; do
   [[ -z "$user" ]] && continue
+  pkill -KILL -u "$user" 2>/dev/null
   id "$user" &>/dev/null && userdel --force "$user" >/dev/null 2>&1
   db_set_status "ssh" "$user" "expired"
   db_audit "expire" "ssh" "$user" ""
