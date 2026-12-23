@@ -28,5 +28,5 @@
 ## Installation Code
 
 ```shell
-dnf install epel-release -y ; dnf update -y ; dnf install wget curl openssl screen -y ; mkdir -p /run/screen ; chmod 777 /run/screen ; curl -sSL -o install.sh https://raw.githubusercontent.com/scriptsukron/scvpn/main/install.sh || wget -q -O install.sh https://raw.githubusercontent.com/scriptsukron/scvpn/main/install.sh ; chmod +x install.sh ; screen -S autoscript ./install.sh ; if [ $? -ne 0 ]; then rm -f install.sh; fi
+dnf install epel-release -y ; dnf update -y ; dnf install wget curl openssl screen -y ; mkdir -p /run/screen ; chmod 700 /run/screen ; curl -sSL -o install.sh https://raw.githubusercontent.com/scriptsukron/scvpn/main/install.sh || wget -q -O install.sh https://raw.githubusercontent.com/scriptsukron/scvpn/main/install.sh ; chmod +x install.sh ; screen -S autoscript ./install.sh ; if [ $? -ne 0 ]; then rm -f install.sh; fi
 ```
